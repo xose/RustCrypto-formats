@@ -41,6 +41,7 @@ arbitrary = ["dep:arbitrary", "dep:derive_arbitrary", "const-oid?/arbitrary", "s
 ber = []
 bytes = ["dep:bytes", "alloc"]
 derive = ["dep:der_derive"]
+lax = ["ber"]
 oid = ["dep:const-oid"]
 pem = ["dep:pem-rfc7468", "alloc", "zeroize"]
 real = []

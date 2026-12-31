@@ -95,6 +95,30 @@ impl<'a> PrintableStringRef<'a> {
             .map_err(|_| Self::TAG.value_error().into())
     }
 
+    /// Create a new ASN.1 `PrintableString`, relaxing the X.680 character set restriction
+    /// to accept any printable ASCII byte (`0x20..=0x7E`).
+    ///
+    /// This is a non-standard compatibility workaround for legacy X.509 certificates whose
+    /// `PrintableString` attributes contain characters such as `_`, `@`, `&`, or `*`.
+    ///
+    /// # Errors
+    /// If `input` contains non-printable-ASCII bytes or exceeds `Length::MAX`.
+    #[cfg(feature = "lax")]
+    pub fn new_lax<T>(input: &'a T) -> Result<Self>
+    where
+        T: AsRef<[u8]> + ?Sized,
+    {
+        let input = input.as_ref();
+
+        if input.iter().any(|&c| !(0x20..=0x7E).contains(&c)) {
+            return Err(Self::TAG.value_error().into());
+        }
+
+        StringRef::from_bytes(input)
+            .map(|inner| Self { inner })
+            .map_err(|_| Self::TAG.value_error().into())
+    }
+
     /// Borrow the inner `str`.
     #[must_use]
     pub fn as_str(&self) -> &'a str {
@@ -187,6 +211,24 @@ mod allocation {
                 .map(|inner| Self { inner })
                 .map_err(|_| Self::TAG.value_error().into())
         }
+
+        /// Create a new ASN.1 `PrintableString`, relaxing the X.680 character set restriction
+        /// to accept any printable ASCII byte (`0x20..=0x7E`).
+        ///
+        /// # Errors
+        /// If any characters are outside `0x20..=0x7E`.
+        #[cfg(feature = "lax")]
+        pub fn new_lax<T>(input: &T) -> Result<Self>
+        where
+            T: AsRef<[u8]> + ?Sized,
+        {
+            let input = input.as_ref();
+            PrintableStringRef::new_lax(input)?;
+
+            StringOwned::from_bytes(input)
+                .map(|inner| Self { inner })
+                .map_err(|_| Self::TAG.value_error().into())
+        }
     }
 
     impl_printable_string!(PrintableString);
@@ -267,5 +309,13 @@ mod tests {
 
         let printable_string = PrintableStringRef::from_der(example_bytes).unwrap();
         assert_eq!(printable_string.as_str(), "Test User 1");
+    }
+
+    #[cfg(feature = "lax")]
+    #[test]
+    fn parse_lax_printable_string() {
+        assert!(PrintableStringRef::new("UEFI_OEM@CA").is_err());
+        let s = PrintableStringRef::new_lax("UEFI_OEM@CA").unwrap();
+        assert_eq!(s.as_str(), "UEFI_OEM@CA");
     }
 }
