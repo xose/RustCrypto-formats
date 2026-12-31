@@ -39,6 +39,9 @@ pub mod time;
 #[cfg(feature = "builder")]
 pub mod builder;
 
+#[cfg(feature = "verify")]
+pub mod verify;
+
 pub use certificate::{Certificate, PkiPath, TbsCertificate, Version};
 pub use der;
 pub use spki;

@@ -23,7 +23,14 @@ spki = { version = "0.8", features = ["alloc"] }
 # optional dependencies
 arbitrary = { version = "1.4", features = ["derive"], optional = true }
 digest = { version = "0.11", optional = true, default-features = false }
+ecdsa = { version = "0.17", default-features = false, features = ["der", "spki"], optional = true }
+p256 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8"], optional = true }
+p384 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8"], optional = true }
+p521 = { version = "0.14", default-features = false, features = ["ecdsa", "pkcs8"], optional = true }
+pkcs1 = { version = "0.8", default-features = false, features = ["alloc"], optional = true }
+rsa = { version = "0.10", default-features = false, features = ["pkcs1v15", "encoding"], optional = true }
 sha1 = { version = "0.11", default-features = false, optional = true }
+sha2 = { version = "0.11", default-features = false, optional = true }
 signature = { version = "3", features = ["rand_core"], optional = true }
 tls_codec = { version = "0.4", default-features = false, features = ["derive"], optional = true }
 
@@ -53,6 +60,18 @@ pem = ["der/pem", "spki/pem"]
 sct = ["dep:tls_codec"]
 fingerprint = ["spki/fingerprint"]
 base64 = ["spki/base64"]
+verify = [
+    "dep:ecdsa",
+    "dep:p256",
+    "dep:p384",
+    "dep:p521",
+    "dep:pkcs1",
+    "dep:rsa",
+    "dep:sha2",
+    "digest",
+    "signature",
+    "spki/alloc",
+]
 
 [lints]
 # TODO(tarcieri): workspace = true
