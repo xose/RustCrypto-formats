@@ -144,6 +144,13 @@ impl<'a> DecodeValue<'a> for IntRef<'a> {
 
     fn decode_value<R: Reader<'a>>(reader: &mut R, header: Header) -> Result<Self> {
         let bytes = <&'a BytesRef>::decode_value(reader, header)?;
+        #[cfg(feature = "lax")]
+        if reader.encoding_rules().is_ber() {
+            validate_lax(bytes.as_slice())?;
+        } else {
+            validate_canonical(bytes.as_slice())?;
+        }
+        #[cfg(not(feature = "lax"))]
         validate_canonical(bytes.as_slice())?;
 
         let result = Self::new(bytes.as_slice())?;
@@ -188,6 +195,8 @@ impl AsIntRef for IntRef<'_> {
 
 #[cfg(feature = "alloc")]
 mod allocating {
+    #[cfg(feature = "lax")]
+    use super::validate_lax;
     use super::{IntRef, strip_leading_ones, validate_canonical};
     use crate::{
         BytesOwned, DecodeValue, EncodeValue, Error, ErrorKind, FixedTag, Header, Length, Reader,
@@ -258,6 +267,13 @@ mod allocating {
 
         fn decode_value<R: Reader<'a>>(reader: &mut R, header: Header) -> Result<Self> {
             let bytes = BytesOwned::decode_value_parts(reader, header, Self::TAG)?;
+            #[cfg(feature = "lax")]
+            if reader.encoding_rules().is_ber() {
+                validate_lax(bytes.as_slice())?;
+            } else {
+                validate_canonical(bytes.as_slice())?;
+            }
+            #[cfg(not(feature = "lax"))]
             validate_canonical(bytes.as_slice())?;
 
             let result = Self::new(bytes.as_slice())?;
@@ -412,6 +428,22 @@ fn validate_canonical(bytes: &[u8]) -> Result<()> {
     }
 }
 
+/// Relaxed `INTEGER` validation for legacy non-conforming BER encodings (behind `lax` feature).
+///
+/// Permits redundant leading `0x00` padding on positive integers (violating X.690 Section 8.3.2,
+/// seen in legacy X.509 certificate serial numbers) while still rejecting empty integers and
+/// redundant negative sign-extension bytes.
+#[cfg(feature = "lax")]
+fn validate_lax(bytes: &[u8]) -> Result<()> {
+    let non_canonical_error = Tag::Integer.non_canonical_error().into();
+
+    match bytes {
+        [] => Err(non_canonical_error),
+        [0xFF, byte, ..] if *byte >= 0x80 => Err(non_canonical_error),
+        _ => Ok(()),
+    }
+}
+
 /// Decode an signed integer of the specified size.
 ///
 /// Returns a byte array of the requested size containing a big endian integer.
@@ -550,5 +582,16 @@ mod tests {
             let result = writer.finish().unwrap();
             assert_eq!(example, result);
         }
+    }
+
+    #[cfg(feature = "lax")]
+    #[test]
+    fn decode_ber_lax_leading_zero() {
+        let padded = &[0x02, 0x02, 0x00, 0x01];
+        // Strict DER still rejects redundant leading zero.
+        assert!(IntRef::from_der(padded).is_err());
+        // Lax BER accepts it and preserves the bytes.
+        let decoded = IntRef::from_ber(padded).unwrap();
+        assert_eq!(decoded.as_bytes(), &[0x00, 0x01]);
     }
 }
