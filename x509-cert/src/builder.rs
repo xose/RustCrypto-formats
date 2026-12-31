@@ -407,6 +407,7 @@ where
             tbs_certificate: self.tbs,
             signature_algorithm,
             signature,
+            raw_tbs: None,
         })
     }
 }

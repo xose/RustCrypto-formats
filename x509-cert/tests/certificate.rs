@@ -484,5 +484,64 @@ fn decode_cert_bmpstring() {
 #[test]
 fn decode_cert_with_comments() {
     let pem_encoded_cert = include_bytes!("examples/lenovo_pk.pem");
-    Certificate::from_pem(pem_encoded_cert).expect("parse certificate with comments in the header");
+    let cert = Certificate::from_pem(pem_encoded_cert)
+        .expect("parse certificate with comments in the header");
+    assert!(cert.raw_tbs_certificate().is_some());
+    assert_eq!(
+        cert.tbs_certificate_der().unwrap().as_ref(),
+        cert.raw_tbs_certificate().unwrap()
+    );
+}
+
+#[test]
+fn preserves_verbatim_tbs_bytes_on_non_canonical_cert() {
+    let der_bytes = include_bytes!("examples/amazon.der");
+    let cert = Certificate::from_der(der_bytes).unwrap();
+    let raw_tbs = cert.raw_tbs_certificate().unwrap();
+
+    // Extract the exact TBSCertificate TLV directly from `der_bytes`.
+    let mut reader = der::SliceReader::new(der_bytes).unwrap();
+    let _outer_hdr = der::Header::decode(&mut reader).unwrap();
+    let outer_tbs = reader.tlv_bytes().unwrap().to_vec();
+    assert_eq!(raw_tbs, outer_tbs.as_slice());
+
+    // Build a synthetic certificate with explicitly encoded DEFAULT `version [0] v1`
+    // (`A0 03 02 01 00`): decoding succeeds as Version::V1, so re-encoding omits the field,
+    // whereas `tbs_certificate_der()` must preserve the exact original wire bytes.
+    let mut minimal_tbs_body = Vec::new();
+    minimal_tbs_body.extend_from_slice(&[0xA0, 0x03, 0x02, 0x01, 0x00]); // explicit DEFAULT v1
+    minimal_tbs_body.extend_from_slice(&cert.tbs_certificate().serial_number().to_der().unwrap());
+    minimal_tbs_body.extend_from_slice(&cert.tbs_certificate().signature().to_der().unwrap());
+    minimal_tbs_body.extend_from_slice(&cert.tbs_certificate().issuer().to_der().unwrap());
+    minimal_tbs_body.extend_from_slice(&cert.tbs_certificate().validity().to_der().unwrap());
+    minimal_tbs_body.extend_from_slice(&cert.tbs_certificate().subject().to_der().unwrap());
+    minimal_tbs_body.extend_from_slice(
+        &cert
+            .tbs_certificate()
+            .subject_public_key_info()
+            .to_der()
+            .unwrap(),
+    );
+    let non_canon_tbs = der::Any::new(der::Tag::Sequence, minimal_tbs_body)
+        .unwrap()
+        .to_der()
+        .unwrap();
+
+    let mut cert_body = Vec::new();
+    cert_body.extend_from_slice(&non_canon_tbs);
+    cert_body.extend_from_slice(&cert.signature_algorithm().to_der().unwrap());
+    cert_body.extend_from_slice(&cert.signature().to_der().unwrap());
+    let non_canon_cert_der = der::Any::new(der::Tag::Sequence, cert_body)
+        .unwrap()
+        .to_der()
+        .unwrap();
+
+    let parsed = Certificate::from_der(&non_canon_cert_der).unwrap();
+    // Re-encoding omits the explicit DEFAULT v1 field:
+    assert_ne!(parsed.tbs_certificate().to_der().unwrap(), non_canon_tbs);
+    // `tbs_certificate_der()` preserves the exact verbatim wire bytes:
+    assert_eq!(
+        parsed.tbs_certificate_der().unwrap().as_ref(),
+        non_canon_tbs.as_slice()
+    );
 }

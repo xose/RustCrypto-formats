@@ -2,10 +2,13 @@
 
 use crate::{AlgorithmIdentifier, SubjectPublicKeyInfo};
 use crate::{ext, name::Name, serial_number::SerialNumber, time::Validity};
-use alloc::vec::Vec;
+use alloc::{borrow::Cow, vec::Vec};
 use const_oid::AssociatedOid;
 use core::{cmp::Ordering, fmt::Debug};
-use der::{Decode, Enumerated, ErrorKind, Sequence, Tag, ValueOrd, asn1::BitString};
+use der::{
+    Decode, DecodeValue, DerOrd, Encode, EncodeValue, Enumerated, ErrorKind, Header, Length,
+    Reader, Sequence, SliceReader, Tag, ValueOrd, Writer, asn1::BitString,
+};
 
 #[cfg(feature = "pem")]
 use der::{
@@ -15,7 +18,6 @@ use der::{
 
 #[cfg(feature = "digest")]
 use {
-    der::Encode,
     digest::{Digest, Output},
     spki::DigestWriter,
 };
@@ -327,19 +329,125 @@ pub type Certificate = CertificateInner<Rfc5280>;
 /// ```
 ///
 /// [RFC 5280 Section 4.1]: https://www.rfc-editor.org/info/rfc5280#section-4.1
-#[cfg_attr(feature = "arbitrary", derive(arbitrary::Arbitrary))]
-#[derive(Clone, Debug, Eq, PartialEq, Sequence, ValueOrd)]
+#[derive(Clone, Debug)]
 #[allow(missing_docs)]
 pub struct CertificateInner<P: Profile = Rfc5280> {
     pub(crate) tbs_certificate: TbsCertificateInner<P>,
     pub(crate) signature_algorithm: AlgorithmIdentifier,
     pub(crate) signature: BitString,
+    /// Verbatim `tbsCertificate` TLV bytes captured during decoding, preserving the exact
+    /// signed bytes per RFC 5280 Section 4.1.1.3.
+    pub(crate) raw_tbs: Option<Vec<u8>>,
+}
+
+impl<P: Profile> PartialEq for CertificateInner<P> {
+    fn eq(&self, other: &Self) -> bool {
+        self.tbs_certificate == other.tbs_certificate
+            && self.signature_algorithm == other.signature_algorithm
+            && self.signature == other.signature
+    }
+}
+
+impl<P: Profile> Eq for CertificateInner<P> {}
+
+impl<'a, P: Profile> DecodeValue<'a> for CertificateInner<P> {
+    type Error = der::Error;
+
+    fn decode_value<R: Reader<'a>>(reader: &mut R, _header: Header) -> der::Result<Self> {
+        let mut peek = reader.clone();
+        let start = peek.position();
+        let tbs_header = Header::decode(&mut peek)?;
+        let tbs_header_len = (peek.position() - start)?;
+        let raw_tbs = reader.read_vec((tbs_header_len + tbs_header.length())?)?;
+
+        let mut tbs_reader =
+            SliceReader::new_with_encoding_rules(&raw_tbs, reader.encoding_rules())?;
+        let tbs_certificate = TbsCertificateInner::<P>::decode(&mut tbs_reader)?;
+        tbs_reader.finish()?;
+
+        let signature_algorithm = reader.decode()?;
+        let signature = reader.decode()?;
+
+        Ok(Self {
+            tbs_certificate,
+            signature_algorithm,
+            signature,
+            raw_tbs: Some(raw_tbs),
+        })
+    }
+}
+
+impl<P: Profile> EncodeValue for CertificateInner<P> {
+    fn value_len(&self) -> der::Result<Length> {
+        self.tbs_certificate.encoded_len()?
+            + self.signature_algorithm.encoded_len()?
+            + self.signature.encoded_len()?
+    }
+
+    fn encode_value(&self, writer: &mut impl Writer) -> der::Result<()> {
+        self.tbs_certificate.encode(writer)?;
+        self.signature_algorithm.encode(writer)?;
+        self.signature.encode(writer)?;
+        Ok(())
+    }
+}
+
+impl<P: Profile> Sequence<'_> for CertificateInner<P> {}
+
+impl<P: Profile> ValueOrd for CertificateInner<P> {
+    fn value_cmp(&self, other: &Self) -> der::Result<Ordering> {
+        match self.tbs_certificate.der_cmp(&other.tbs_certificate)? {
+            Ordering::Equal => match self
+                .signature_algorithm
+                .der_cmp(&other.signature_algorithm)?
+            {
+                Ordering::Equal => self.signature.der_cmp(&other.signature),
+                ord => Ok(ord),
+            },
+            ord => Ok(ord),
+        }
+    }
+}
+
+#[cfg(feature = "arbitrary")]
+impl<'a, P> arbitrary::Arbitrary<'a> for CertificateInner<P>
+where
+    P: Profile + arbitrary::Arbitrary<'a>,
+{
+    fn arbitrary(u: &mut arbitrary::Unstructured<'a>) -> arbitrary::Result<Self> {
+        Ok(Self {
+            tbs_certificate: u.arbitrary()?,
+            signature_algorithm: u.arbitrary()?,
+            signature: u.arbitrary()?,
+            raw_tbs: None,
+        })
+    }
 }
 
 impl<P: Profile> CertificateInner<P> {
     /// Get the [`TbsCertificateInner`] (i.e. the part the signature is computed over).
     pub fn tbs_certificate(&self) -> &TbsCertificateInner<P> {
         &self.tbs_certificate
+    }
+
+    /// Return the verbatim `TBSCertificate` TLV bytes captured during decoding, if this
+    /// certificate was parsed from wire bytes.
+    pub fn raw_tbs_certificate(&self) -> Option<&[u8]> {
+        self.raw_tbs.as_deref()
+    }
+
+    /// Return the `TBSCertificate` DER/BER bytes over which [`Self::signature`] is computed
+    /// (RFC 5280 Section 4.1.1.3).
+    ///
+    /// When decoded from wire bytes, returns the exact captured `TBSCertificate` TLV without
+    /// re-encoding, avoiding mutations to unsorted RDNs, explicitly encoded `DEFAULT` fields, or
+    /// non-canonical time encodings. For newly constructed certificates, encodes
+    /// [`Self::tbs_certificate`] to DER.
+    pub fn tbs_certificate_der(&self) -> der::Result<Cow<'_, [u8]>> {
+        match &self.raw_tbs {
+            Some(bytes) => Ok(Cow::Borrowed(bytes.as_slice())),
+            None => Ok(Cow::Owned(self.tbs_certificate.to_der()?)),
+        }
     }
 
     /// Signature algorithm used to sign the serialization of [`CertificateInner::tbs_certificate`].
