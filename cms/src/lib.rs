@@ -40,6 +40,9 @@ pub mod signed_data;
 pub mod symmetric_key;
 pub mod timestamped_data;
 
+#[cfg(feature = "verify")]
+pub mod verify;
+
 // Re-export non-optional dependencies
 pub use der;
 pub use spki;

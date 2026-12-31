@@ -72,6 +72,7 @@ builder = [
     "dep:zeroize"
 ]
 pem = ["der/pem"]
+verify = ["x509-cert/verify"]
 
 [lints]
 # TODO(tarcieri): workspace = true
