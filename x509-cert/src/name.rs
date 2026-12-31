@@ -1,7 +1,7 @@
 //! Name-related definitions as defined in X.501 (and updated by RFC 5280).
 
 use crate::{attr::AttributeTypeAndValue, ext::pkix::name::DirectoryString};
-use alloc::{borrow::Cow, vec::Vec};
+use alloc::{borrow::Cow, string::String, vec, vec::Vec};
 use const_oid::{
     ObjectIdentifier,
     db::{rfc3280, rfc4519},
@@ -152,6 +152,25 @@ impl Name {
     #[inline]
     pub fn iter_rdn(&self) -> impl Iterator<Item = &'_ RelativeDistinguishedName> + '_ {
         self.0.0.iter()
+    }
+
+    /// Compare two [`Name`] values using [RFC 5280 Section 7.1] canonical Distinguished Name
+    /// matching rules.
+    ///
+    /// Two names match when they contain the same number of [`RelativeDistinguishedName`]s in the
+    /// same order and each corresponding pair matches under
+    /// [`RelativeDistinguishedName::canonical_eq`].
+    ///
+    /// [RFC 5280 Section 7.1]: https://www.rfc-editor.org/rfc/rfc5280#section-7.1
+    #[must_use]
+    pub fn canonical_eq(&self, other: &Self) -> bool {
+        self.0.0.len() == other.0.0.len()
+            && self
+                .0
+                .0
+                .iter()
+                .zip(other.0.0.iter())
+                .all(|(a, b)| a.canonical_eq(b))
     }
 }
 
@@ -474,6 +493,100 @@ impl RelativeDistinguishedName {
     pub fn insert(&mut self, item: AttributeTypeAndValue) -> Result<(), der::Error> {
         self.0.insert(item)
     }
+
+    /// Compare two [`RelativeDistinguishedName`] sets using [RFC 5280 Section 7.1] matching rules.
+    ///
+    /// Attributes within an RDN are compared as an unordered set; `DirectoryString` values are
+    /// matched case-insensitively after trimming leading/trailing whitespace and collapsing
+    /// internal whitespace runs into a single ASCII space (`0x20`), across string types
+    /// (`PrintableString`, `UTF8String`, `TeletexString`, `BMPString`, `UniversalString`).
+    ///
+    /// [RFC 5280 Section 7.1]: https://www.rfc-editor.org/rfc/rfc5280#section-7.1
+    #[must_use]
+    pub fn canonical_eq(&self, other: &Self) -> bool {
+        let a = self.0.as_slice();
+        let b = other.0.as_slice();
+        if a.len() != b.len() {
+            return false;
+        }
+
+        let mut matched = vec![false; b.len()];
+        for attr_a in a {
+            let mut found = false;
+            for (idx, attr_b) in b.iter().enumerate() {
+                if !matched[idx] && atav_canonical_eq(attr_a, attr_b) {
+                    matched[idx] = true;
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+fn is_directory_string_tag(tag: Tag) -> bool {
+    matches!(
+        tag,
+        Tag::PrintableString
+            | Tag::Utf8String
+            | Tag::TeletexString
+            | Tag::BmpString
+            | Tag::UniversalString
+    )
+}
+
+fn normalize_directory_string(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut in_space = false;
+    for ch in s.trim().chars() {
+        if ch.is_whitespace() {
+            if !in_space {
+                out.push(' ');
+                in_space = true;
+            }
+        } else {
+            in_space = false;
+            for lc in ch.to_lowercase() {
+                out.push(lc);
+            }
+        }
+    }
+    out
+}
+
+fn atav_canonical_eq(a: &AttributeTypeAndValue, b: &AttributeTypeAndValue) -> bool {
+    if a.oid != b.oid {
+        return false;
+    }
+    if a.value == b.value {
+        return true;
+    }
+
+    use der::Tagged;
+    let tag_a = a.value.tag();
+    let tag_b = b.value.tag();
+
+    if is_directory_string_tag(tag_a) && is_directory_string_tag(tag_b) {
+        if let (Ok(sa), Ok(sb)) = (
+            DirectoryString::decode_any_to_utf8(&a.value),
+            DirectoryString::decode_any_to_utf8(&b.value),
+        ) {
+            return normalize_directory_string(&sa) == normalize_directory_string(&sb);
+        }
+    } else if tag_a == Tag::Ia5String && tag_b == Tag::Ia5String {
+        if let (Ok(sa), Ok(sb)) = (
+            Ia5StringRef::try_from(&a.value),
+            Ia5StringRef::try_from(&b.value),
+        ) {
+            return sa.as_str().eq_ignore_ascii_case(sb.as_str());
+        }
+    }
+
+    false
 }
 
 /// Parse a [`RelativeDistinguishedName`] string.

@@ -449,3 +449,67 @@ fn directory_string_universal_and_common_name_utf8() {
     assert_eq!(name.common_name().unwrap().unwrap().value(), "UEFI PK");
     assert_eq!(name.common_name_utf8().unwrap().unwrap(), "UEFI PK");
 }
+
+#[test]
+fn canonical_name_matching_rfc5280() {
+    use const_oid::db::rfc4519::{COMMON_NAME, ORGANIZATION_NAME};
+    use der::asn1::Any;
+    use std::str::FromStr;
+    use x509_cert::attr::AttributeTypeAndValue;
+    use x509_cert::name::{RdnSequence, RelativeDistinguishedName};
+
+    // Case folding + whitespace collapsing across PrintableString and UTF8String.
+    let ps_rdn = RelativeDistinguishedName::try_from(vec![AttributeTypeAndValue {
+        oid: COMMON_NAME,
+        value: Any::new(
+            der::Tag::PrintableString,
+            b"  UEFI   Platform  Key ".as_slice(),
+        )
+        .unwrap(),
+    }])
+    .unwrap();
+    let utf8_rdn = RelativeDistinguishedName::try_from(vec![AttributeTypeAndValue {
+        oid: COMMON_NAME,
+        value: Any::new(der::Tag::Utf8String, b"uefi platform key".as_slice()).unwrap(),
+    }])
+    .unwrap();
+
+    let mut s1 = RdnSequence::default();
+    s1.push(ps_rdn);
+    let mut s2 = RdnSequence::default();
+    s2.push(utf8_rdn);
+    let n1 = Name::from_der(&s1.to_der().unwrap()).unwrap();
+    let n2 = Name::from_der(&s2.to_der().unwrap()).unwrap();
+
+    assert_ne!(n1, n2); // Strict structural equality differs
+    assert!(n1.canonical_eq(&n2));
+
+    // Multi-valued RDN unordered matching, while RDN sequence order remains significant.
+    let rdn_a = RelativeDistinguishedName::try_from(vec![
+        AttributeTypeAndValue {
+            oid: COMMON_NAME,
+            value: Any::new(der::Tag::Utf8String, b"Alice".as_slice()).unwrap(),
+        },
+        AttributeTypeAndValue {
+            oid: ORGANIZATION_NAME,
+            value: Any::new(der::Tag::PrintableString, b"ACME".as_slice()).unwrap(),
+        },
+    ])
+    .unwrap();
+    let rdn_b = RelativeDistinguishedName::try_from(vec![
+        AttributeTypeAndValue {
+            oid: ORGANIZATION_NAME,
+            value: Any::new(der::Tag::Utf8String, b"acme".as_slice()).unwrap(),
+        },
+        AttributeTypeAndValue {
+            oid: COMMON_NAME,
+            value: Any::new(der::Tag::PrintableString, b"ALICE".as_slice()).unwrap(),
+        },
+    ])
+    .unwrap();
+    assert!(rdn_a.canonical_eq(&rdn_b));
+
+    let ordered_1 = Name::from_str("CN=Leaf,O=Org").unwrap();
+    let ordered_2 = Name::from_str("O=Org,CN=Leaf").unwrap();
+    assert!(!ordered_1.canonical_eq(&ordered_2));
+}
