@@ -169,3 +169,33 @@ fn encode_decode_signing_time() {
     let time_deserialized = signing_time_attribute_value.decode_as::<Time>().unwrap();
     assert_eq!(time, time_deserialized);
 }
+
+#[test]
+fn signed_data_from_ber_or_content_info_and_matches_cert() {
+    // ContentInfo-wrapped SignedData
+    let ci_bytes = include_bytes!("examples/sd.cms");
+    let sd_wrapped =
+        SignedData::<x509_cert::certificate::Rfc5280>::from_ber_or_content_info(ci_bytes).unwrap();
+    assert!(!sd_wrapped.is_detached());
+    assert_eq!(sd_wrapped.signer_infos.0.len(), 1);
+    let si = sd_wrapped.signer_infos.0.get(0).unwrap();
+    let certs: Vec<_> = sd_wrapped.x509_certificates().collect();
+    assert!(!certs.is_empty());
+    assert!(certs.iter().any(|c| si.matches_cert(c)));
+
+    // Bare SignedData (without ContentInfo wrapper, as used in UEFI)
+    let bare_bytes = include_bytes!("examples/authroot.stl.sd");
+    let sd_bare =
+        SignedData::<x509_cert::certificate::Rfc5280>::from_ber_or_content_info(bare_bytes)
+            .unwrap();
+    assert_eq!(
+        sd_bare.encap_content_info.econtent_type.to_string(),
+        "1.3.6.1.4.1.311.10.1"
+    );
+
+    // Non-id-signedData ContentInfo must be rejected
+    let non_sd = include_bytes!("examples/certData.bin");
+    assert!(
+        SignedData::<x509_cert::certificate::Rfc5280>::from_ber_or_content_info(non_sd).is_err()
+    );
+}
