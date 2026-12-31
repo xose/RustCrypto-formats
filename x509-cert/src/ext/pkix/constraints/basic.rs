@@ -16,7 +16,7 @@ use der::Sequence;
 pub struct BasicConstraints {
     #[asn1(default = "Default::default")]
     pub ca: bool,
-    pub path_len_constraint: Option<u8>,
+    pub path_len_constraint: Option<u32>,
 }
 
 impl AssociatedOid for BasicConstraints {

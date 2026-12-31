@@ -6,8 +6,8 @@ use alloc::{borrow::Cow, vec::Vec};
 use const_oid::AssociatedOid;
 use core::{cmp::Ordering, fmt::Debug};
 use der::{
-    Decode, DecodeValue, DerOrd, Encode, EncodeValue, Enumerated, ErrorKind, Header, Length,
-    Reader, Sequence, SliceReader, Tag, ValueOrd, Writer, asn1::BitString,
+    Decode, DecodeValue, DerOrd, Encode, EncodeValue, EncodingRules, Enumerated, ErrorKind, Header,
+    Length, Reader, Sequence, SliceReader, Tag, ValueOrd, Writer, asn1::BitString,
 };
 
 #[cfg(feature = "pem")]
@@ -267,7 +267,20 @@ impl<P: Profile> TbsCertificateInner<P> {
     pub fn get_extension<'a, T: Decode<'a> + AssociatedOid>(
         &'a self,
     ) -> Result<Option<(bool, T)>, <T as Decode<'a>>::Error> {
-        let mut iter = self.filter_extensions::<T>().peekable();
+        self.get_extension_with_rules(EncodingRules::Der)
+    }
+
+    /// Decodes a single extension using the specified [`EncodingRules`].
+    ///
+    /// Returns `Ok(None)` if the extension is not present.
+    ///
+    /// # Errors
+    /// Returns an error if multiple extensions with the same OID are present or decoding fails.
+    pub fn get_extension_with_rules<'a, T: Decode<'a> + AssociatedOid>(
+        &'a self,
+        rules: EncodingRules,
+    ) -> Result<Option<(bool, T)>, <T as Decode<'a>>::Error> {
+        let mut iter = self.filter_extensions_with_rules::<T>(rules).peekable();
         match iter.next() {
             None => Ok(None),
             Some(item) => match iter.peek() {
@@ -304,12 +317,26 @@ impl<P: Profile> TbsCertificateInner<P> {
     pub fn filter_extensions<'a, T: Decode<'a> + AssociatedOid>(
         &'a self,
     ) -> impl 'a + Iterator<Item = Result<(bool, T), <T as Decode<'a>>::Error>> {
+        self.filter_extensions_with_rules(EncodingRules::Der)
+    }
+
+    /// Filters extensions by an associated OID, decoding each extension value with `rules`.
+    pub fn filter_extensions_with_rules<'a, T: Decode<'a> + AssociatedOid>(
+        &'a self,
+        rules: EncodingRules,
+    ) -> impl 'a + Iterator<Item = Result<(bool, T), <T as Decode<'a>>::Error>> {
         self.extensions
             .as_deref()
             .unwrap_or(&[])
             .iter()
             .filter(|e| e.extn_id == T::OID)
-            .map(|e| Ok((e.critical, T::from_der(e.extn_value.as_bytes())?)))
+            .map(move |e| {
+                let mut reader =
+                    SliceReader::new_with_encoding_rules(e.extn_value.as_bytes(), rules)?;
+                let val = T::decode(&mut reader)?;
+                reader.finish()?;
+                Ok((e.critical, val))
+            })
     }
 }
 

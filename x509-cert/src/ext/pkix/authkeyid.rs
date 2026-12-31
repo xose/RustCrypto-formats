@@ -1,4 +1,5 @@
 use super::name::GeneralNames;
+use crate::certificate::{Profile, Rfc5280};
 use crate::serial_number::SerialNumber;
 
 use const_oid::db::rfc5280::ID_CE_AUTHORITY_KEY_IDENTIFIER;
@@ -7,6 +8,9 @@ use der::Sequence;
 use der::asn1::OctetString;
 
 /// AuthorityKeyIdentifier as defined in [RFC 5280 Section 4.2.1.1].
+pub type AuthorityKeyIdentifier = AuthorityKeyIdentifierInner<Rfc5280>;
+
+/// AuthorityKeyIdentifier as defined in [RFC 5280 Section 4.2.1.1], parameterized by [`Profile`].
 ///
 /// ```text
 /// AuthorityKeyIdentifier ::= SEQUENCE {
@@ -21,7 +25,7 @@ use der::asn1::OctetString;
 /// [RFC 5280 Section 4.2.1.1]: https://www.rfc-editor.org/info/rfc5280#section-4.2.1.1
 #[derive(Clone, Debug, Eq, PartialEq, Sequence, Default)]
 #[allow(missing_docs)]
-pub struct AuthorityKeyIdentifier {
+pub struct AuthorityKeyIdentifierInner<P: Profile = Rfc5280> {
     #[asn1(context_specific = "0", tag_mode = "IMPLICIT", optional = "true")]
     pub key_identifier: Option<OctetString>,
 
@@ -29,14 +33,23 @@ pub struct AuthorityKeyIdentifier {
     pub authority_cert_issuer: Option<GeneralNames>,
 
     #[asn1(context_specific = "2", tag_mode = "IMPLICIT", optional = "true")]
-    pub authority_cert_serial_number: Option<SerialNumber>,
+    pub authority_cert_serial_number: Option<SerialNumber<P>>,
 }
 
-impl AssociatedOid for AuthorityKeyIdentifier {
+impl<P: Profile> AssociatedOid for AuthorityKeyIdentifierInner<P> {
     const OID: ObjectIdentifier = ID_CE_AUTHORITY_KEY_IDENTIFIER;
 }
 
-impl_extension!(AuthorityKeyIdentifier, critical = false);
+impl<P: Profile> crate::ext::Criticality for AuthorityKeyIdentifierInner<P> {
+    fn criticality(
+        &self,
+        _subject: &crate::name::Name,
+        _extensions: &[crate::ext::Extension],
+    ) -> bool {
+        false
+    }
+}
+
 impl_key_identifier!(
     AuthorityKeyIdentifier,
     (|result: &[u8]| Ok(Self {

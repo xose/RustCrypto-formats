@@ -83,7 +83,7 @@ impl BuilderProfile for Subordinate {
                 // MUST be set TRUE
                 ca: true,
                 // May be present
-                path_len_constraint: self.path_len_constraint,
+                path_len_constraint: self.path_len_constraint.map(u32::from),
             }
             .to_extension(&tbs.subject, &extensions)?,
         );

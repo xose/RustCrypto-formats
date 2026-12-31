@@ -45,6 +45,7 @@ default = ["pem", "std"]
 std = ["der/std", "spki/std", "tls_codec?/std"]
 
 arbitrary = ["dep:arbitrary", "std", "der/arbitrary", "spki/arbitrary"]
+ber = ["der/ber"]
 builder = ["dep:sha1", "signature"]
 digest = ["dep:digest", "spki/digest"]
 hazmat = []

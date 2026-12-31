@@ -545,3 +545,28 @@ fn preserves_verbatim_tbs_bytes_on_non_canonical_cert() {
         non_canon_tbs.as_slice()
     );
 }
+
+#[test]
+fn basic_constraints_u32_and_ber_extension_decoding() {
+    use der::Encode;
+    use x509_cert::ext::pkix::BasicConstraints;
+
+    // RFC 5280 Section 4.2.1.9: pathLenConstraint is INTEGER (0..MAX).
+    let bc = BasicConstraints {
+        ca: true,
+        path_len_constraint: Some(300),
+    };
+    let encoded = bc.to_der().unwrap();
+    let decoded = BasicConstraints::from_der(&encoded).unwrap();
+    assert_eq!(decoded, bc);
+
+    #[cfg(feature = "ber")]
+    {
+        // BasicConstraints with BER BOOLEAN 0x01 (non-canonical DER, valid BER).
+        let ber_bc = &[0x30, 0x06, 0x01, 0x01, 0x01, 0x02, 0x01, 0x02];
+        assert!(BasicConstraints::from_der(ber_bc).is_err());
+        let decoded = BasicConstraints::from_ber(ber_bc).unwrap();
+        assert!(decoded.ca);
+        assert_eq!(decoded.path_len_constraint, Some(2));
+    }
+}
