@@ -1,13 +1,13 @@
 //! SignedData-related types
 
 use crate::cert::{CertificateChoices, IssuerAndSerialNumber};
-use crate::content_info::CmsVersion;
+use crate::content_info::{CmsVersion, ContentInfo};
 use crate::revocation::RevocationInfoChoices;
 
 use alloc::vec;
 use core::cmp::Ordering;
 use der::asn1::{ObjectIdentifier, OctetString, SetOfVec};
-use der::{Any, Choice, DerOrd, Sequence, ValueOrd};
+use der::{Any, Choice, Decode, DerOrd, EncodingRules, ErrorKind, Sequence, ValueOrd};
 use spki::AlgorithmIdentifierOwned;
 use x509_cert::{
     attr::Attributes,
@@ -41,6 +41,50 @@ pub struct SignedData<P: Profile = Rfc5280> {
     #[asn1(context_specific = "1", tag_mode = "IMPLICIT", optional = "true")]
     pub crls: Option<RevocationInfoChoices>,
     pub signer_infos: SignerInfos<P>,
+}
+
+impl<P: Profile> SignedData<P> {
+    /// Decode a [`SignedData`] from BER/DER bytes wrapped in a `ContentInfo(id-signedData)`
+    /// envelope (RFC 5652 Section 3), or directly as a bare `SignedData` `SEQUENCE`
+    /// (as permitted by UEFI Specification 2.10 Section 8.2.2).
+    ///
+    /// # Errors
+    /// Returns [`der::Error`] if the input is neither a valid `ContentInfo(id-signedData)` nor a
+    /// valid bare `SignedData`, or if a `ContentInfo` has a `contentType` other than
+    /// `id-signedData`.
+    pub fn from_ber_or_content_info(bytes: &[u8]) -> der::Result<Self> {
+        match ContentInfo::from_ber(bytes) {
+            Ok(ci) => {
+                if ci.content_type != const_oid::db::rfc5911::ID_SIGNED_DATA {
+                    return Err(ErrorKind::OidUnknown {
+                        oid: ci.content_type,
+                    }
+                    .into());
+                }
+                ci.content.decode_as_encoding::<Self>(EncodingRules::Ber)
+            }
+            Err(ci_err) => Self::from_ber(bytes).map_err(|_| ci_err),
+        }
+    }
+
+    /// Returns `true` if `encapContentInfo.eContent` is absent (detached signature per
+    /// RFC 5652 Section 5.2).
+    #[must_use]
+    pub fn is_detached(&self) -> bool {
+        self.encap_content_info.econtent.is_none()
+    }
+
+    /// Iterate over all X.509 certificates embedded in `certificates`.
+    pub fn x509_certificates(&self) -> impl Iterator<Item = &CertificateInner<P>> {
+        self.certificates
+            .as_ref()
+            .into_iter()
+            .flat_map(|set| set.0.iter())
+            .filter_map(|choice| match choice {
+                CertificateChoices::Certificate(cert) => Some(cert),
+                CertificateChoices::Other(_) => None,
+            })
+    }
 }
 
 /// The `DigestAlgorithmIdentifiers` type is defined in [RFC 5652 Section 5.1].
@@ -148,6 +192,14 @@ pub struct SignerInfo<P: Profile = Rfc5280> {
     pub unsigned_attrs: Option<UnsignedAttributes>,
 }
 
+impl<P: Profile> SignerInfo<P> {
+    /// Returns `true` if this `SignerInfo`'s [`SignerIdentifier`] matches `cert`.
+    #[must_use]
+    pub fn matches_cert(&self, cert: &CertificateInner<P>) -> bool {
+        self.sid.matches_cert(cert)
+    }
+}
+
 /// The `SignerInfo` type is defined in [RFC 5652 Section 5.3].
 ///
 /// ```text
@@ -181,6 +233,37 @@ impl<P: Profile> ValueOrd for SignerIdentifier<P> {
         use der::Encode;
         self.to_der()?.der_cmp(&other.to_der()?)
     }
+}
+
+impl<P: Profile> SignerIdentifier<P> {
+    /// Returns `true` if this [`SignerIdentifier`] matches `cert` according to RFC 5652 Section 5.3
+    /// and RFC 5280 Section 7.1 canonical Distinguished Name matching.
+    #[must_use]
+    pub fn matches_cert(&self, cert: &CertificateInner<P>) -> bool {
+        let tbs = cert.tbs_certificate();
+        match self {
+            Self::IssuerAndSerialNumber(isn) => {
+                tbs.issuer().canonical_eq(&isn.issuer)
+                    && serial_bytes_eq(tbs.serial_number().as_bytes(), isn.serial_number.as_bytes())
+            }
+            Self::SubjectKeyIdentifier(ski) => {
+                match tbs.get_extension_with_rules::<SubjectKeyIdentifier>(EncodingRules::Ber) {
+                    Ok(Some((_critical, cert_ski))) => &cert_ski == ski,
+                    _ => false,
+                }
+            }
+        }
+    }
+}
+
+fn serial_bytes_eq(a: &[u8], b: &[u8]) -> bool {
+    fn strip_redundant_zeros(mut s: &[u8]) -> &[u8] {
+        while s.len() > 1 && s[0] == 0x00 && s[1] < 0x80 {
+            s = &s[1..];
+        }
+        s
+    }
+    strip_redundant_zeros(a) == strip_redundant_zeros(b)
 }
 
 impl<P: Profile> From<&CertificateInner<P>> for SignerIdentifier<P> {
