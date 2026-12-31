@@ -194,7 +194,9 @@ impl Name {
 
     /// Returns the Common Name (CN) decoded as a UTF-8 string.
     ///
-    /// Supports all RFC 5280 [`DirectoryString`] variants.
+    /// Supports all RFC 5280 [`DirectoryString`] variants, and when the `lax` feature is enabled,
+    /// also accommodates legacy `PrintableString`, ISO-8859-1 `TeletexString`, and `IA5String`
+    /// encodings.
     ///
     /// # Errors
     ///

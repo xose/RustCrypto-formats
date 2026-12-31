@@ -448,4 +448,43 @@ fn directory_string_universal_and_common_name_utf8() {
     let name = Name::from_der(&seq.to_der().unwrap()).unwrap();
     assert_eq!(name.common_name().unwrap().unwrap().value(), "UEFI PK");
     assert_eq!(name.common_name_utf8().unwrap().unwrap(), "UEFI PK");
+
+    #[cfg(feature = "lax")]
+    {
+        // Non-standard PrintableString containing '_' and '@'
+        let lax_ps = Any::new(der::Tag::PrintableString, b"OEM_CA@2026".as_slice()).unwrap();
+        let rdn = RelativeDistinguishedName::try_from(vec![AttributeTypeAndValue {
+            oid: COMMON_NAME,
+            value: lax_ps,
+        }])
+        .unwrap();
+        let mut seq = RdnSequence::default();
+        seq.push(rdn);
+        let name = Name::from_der(&seq.to_der().unwrap()).unwrap();
+        assert_eq!(name.common_name_utf8().unwrap().unwrap(), "OEM_CA@2026");
+
+        // ISO-8859-1 TeletexString ("café" -> 0xE9)
+        let latin1 = Any::new(der::Tag::TeletexString, b"caf\xe9".as_slice()).unwrap();
+        let rdn = RelativeDistinguishedName::try_from(vec![AttributeTypeAndValue {
+            oid: COMMON_NAME,
+            value: latin1,
+        }])
+        .unwrap();
+        let mut seq = RdnSequence::default();
+        seq.push(rdn);
+        let name = Name::from_der(&seq.to_der().unwrap()).unwrap();
+        assert_eq!(name.common_name_utf8().unwrap().unwrap(), "caf\u{00e9}");
+
+        // Legacy IA5String in CN
+        let ia5 = Any::new(der::Tag::Ia5String, b"legacy@uefi.org".as_slice()).unwrap();
+        let rdn = RelativeDistinguishedName::try_from(vec![AttributeTypeAndValue {
+            oid: COMMON_NAME,
+            value: ia5,
+        }])
+        .unwrap();
+        let mut seq = RdnSequence::default();
+        seq.push(rdn);
+        let name = Name::from_der(&seq.to_der().unwrap()).unwrap();
+        assert_eq!(name.common_name_utf8().unwrap().unwrap(), "legacy@uefi.org");
+    }
 }

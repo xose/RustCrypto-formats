@@ -2,7 +2,7 @@ use alloc::borrow::Cow;
 use alloc::string::String;
 use alloc::string::ToString;
 use der::{
-    Choice, ValueOrd,
+    Choice, Tagged, ValueOrd,
     asn1::{Any, BmpString, PrintableString, TeletexString, UniversalString},
 };
 
@@ -70,7 +70,38 @@ impl DirectoryString {
     ///
     /// Supports all standard RFC 5280 `DirectoryString` variants (`PrintableString`,
     /// `TeletexString`, `UniversalString`, `UTF8String`, `BMPString`).
+    ///
+    /// When the `lax` feature is enabled, also accommodates legacy non-conforming certificates
+    /// using printable ASCII characters outside the strict `PrintableString` set, ISO-8859-1
+    /// (`0x80..=0xFF`) bytes in `TeletexString`, or `IA5String`.
     pub fn decode_any_to_utf8(any: &Any) -> der::Result<Cow<'_, str>> {
+        if let Ok(ds) = Self::try_from(any) {
+            return Ok(Cow::Owned(ds.value().into_owned()));
+        }
+
+        #[cfg(feature = "lax")]
+        {
+            use der::Tag;
+            use der::asn1::{Ia5StringRef, PrintableStringRef};
+            match any.tag() {
+                Tag::PrintableString => {
+                    let s = PrintableStringRef::new_lax(any.value())?;
+                    return Ok(Cow::Borrowed(s.as_str()));
+                }
+                Tag::TeletexString => {
+                    let s: String = any.value().iter().map(|&b| char::from(b)).collect();
+                    return Ok(Cow::Owned(s));
+                }
+                Tag::Ia5String => {
+                    let s = Ia5StringRef::new(any.value())?;
+                    return Ok(Cow::Borrowed(s.as_str()));
+                }
+                _ => {}
+            }
+        }
+
+        // Return the canonical decoding error.
+        let _ = any.tag();
         Self::try_from(any).map(|ds| Cow::Owned(ds.value().into_owned()))
     }
 
