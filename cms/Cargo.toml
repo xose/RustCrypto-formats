@@ -72,6 +72,7 @@ builder = [
     "dep:zeroize"
 ]
 pem = ["der/pem"]
+lax = ["der/lax", "x509-cert/lax"]
 
 [lints]
 # TODO(tarcieri): workspace = true
